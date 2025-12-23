@@ -1,0 +1,282 @@
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+function resize(){
+  canvas.width = innerWidth;
+  canvas.height = innerHeight;
+}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Space Air Shooter 2D</title>
+<style>
+html,body{
+  margin:0;
+  padding:0;
+  overflow:hidden;
+  background:black;
+}
+canvas{
+  display:block;
+}
+#gameOver{
+  position:fixed;
+  inset:0;
+  background:white;
+  display:none;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  font-family:Arial;
+}
+button{
+  padding:15px 40px;
+  margin:10px;
+  font-size:20px;
+}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="gameOver">
+  <h1>GAME OVER</h1>
+  <h2 id="finalScore">Score: 0</h2>
+  <button onclick="location.reload()">Replay</button>
+  <button onclick="window.close()">Quit</button>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>
+resize();
+addEventListener("resize",resize);
+
+// ===== LOAD =====
+const load = s => { const i=new Image(); i.src=s; return i; };
+
+const bg = load("assets/images/background1.png");
+
+const playerImgs=[];
+for(let i=1;i<=5;i++) playerImgs.push(load(`assets/images/player${i}.png`));
+
+const enemyImgs=[];
+for(let i=1;i<=12;i++) enemyImgs.push(load(`assets/images/enemy${i}.png`));
+
+const bulletImg = load("assets/images/enemyfire.png");
+const healthImg = load("assets/images/helth1.png");
+const shieldImg = load("assets/images/shield1.png");
+const tripleImg = load("assets/images/trippelammo.png");
+
+// ===== SOUND =====
+const snd=s=>new Audio(s);
+const sPlayer=snd("assets/images/sounds/playerfire.ogg");
+const sEnemy=snd("assets/images/sounds/enemyfire.ogg");
+const sHealth=snd("assets/images/sounds/helth1.ogg");
+const sShield=snd("assets/images/sounds/shield1.ogg");
+const sTriple=snd("assets/images/sounds/trippelammo.ogg");
+const sOver=snd("assets/images/sounds/gamelover.ogg");
+
+// ===== PLAYER =====
+const player={
+  x:0,y:0,w:60,h:60,
+  hp:50,
+  img:playerImgs[Math.random()*playerImgs.length|0],
+  shield:false,
+  triple:false
+};
+player.x=canvas.width/2;
+player.y=canvas.height-120;
+
+// ===== INPUT =====
+const keys={};
+addEventListener("keydown",e=>keys[e.key.toLowerCase()]=true);
+addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+
+let tx=null,ty=null;
+canvas.addEventListener("touchstart",e=>{
+  tx=e.touches[0].clientX;
+  ty=e.touches[0].clientY;
+});
+canvas.addEventListener("touchmove",e=>{
+  let dx=e.touches[0].clientX-tx;
+  let dy=e.touches[0].clientY-ty;
+  player.x+=dx; player.y+=dy;
+  tx=e.touches[0].clientX;
+  ty=e.touches[0].clientY;
+});
+
+// ===== ARRAYS =====
+let enemies=[], bullets=[], enemyBullets=[], skills=[];
+let score=0, gameOver=false;
+
+// ===== ENEMY SPAWN =====
+function spawnEnemies(){
+  for(let i=0;i<5;i++){
+    enemies.push({
+      x:Math.random()*(canvas.width-80),
+      y:40+Math.random()*60,
+      w:60,h:60,
+      img:enemyImgs[Math.random()*enemyImgs.length|0],
+      hp:2,
+      dir:Math.random()<0.5?-1:1,
+      shoot:0,
+      dip:0
+    });
+  }
+}
+spawnEnemies();
+
+// ===== AUTO FIRE =====
+setInterval(()=>{
+  if(gameOver) return;
+  sPlayer.currentTime=0; sPlayer.play();
+  bullets.push({x:player.x+player.w/2-5,y:player.y,w:10,h:20,vy:-8});
+  if(player.triple){
+    bullets.push({x:player.x+10,y:player.y,w:10,h:20,vy:-8});
+    bullets.push({x:player.x+player.w-20,y:player.y,w:10,h:20,vy:-8});
+  }
+},300);
+
+// ===== LOOP =====
+function loop(){
+  if(gameOver) return;
+  ctx.drawImage(bg,0,0,canvas.width,canvas.height);
+
+  // MOVE PLAYER
+  if(keys.a) player.x-=6;
+  if(keys.d) player.x+=6;
+  if(keys.w) player.y-=6;
+  if(keys.s) player.y+=6;
+
+  player.x=Math.max(0,Math.min(canvas.width-player.w,player.x));
+  player.y=Math.max(0,Math.min(canvas.height-player.h,player.y));
+
+  ctx.drawImage(player.img,player.x,player.y,player.w,player.h);
+
+  // PLAYER BULLETS
+  bullets.forEach(b=>b.y+=b.vy);
+  bullets=bullets.filter(b=>b.y>-50);
+  bullets.forEach(b=>ctx.drawImage(bulletImg,b.x,b.y,10,20));
+
+  // ENEMIES
+  enemies.forEach(e=>{
+    e.x+=e.dir*2;
+    if(e.x<0||e.x+e.w>canvas.width) e.dir*=-1;
+
+    if(Math.random()<0.01) e.dip=50;   // 🔥 MORE DIP
+    if(e.dip>0){ e.y+=2; e.dip--; }
+    else if(e.y>60) e.y-=1;
+
+    e.shoot++;
+    if(e.shoot>60){
+      sEnemy.currentTime=0; sEnemy.play();
+      enemyBullets.push({x:e.x+e.w/2-5,y:e.y+e.h,w:10,h:20,vy:5});
+      e.shoot=0;
+    }
+
+    // PLAYER–ENEMY COLLISION BLOCK
+    if(hit(player,e)){
+      if(player.x<e.x) player.x=e.x-player.w;
+      if(player.x>e.x) player.x=e.x+e.w;
+      if(player.y<e.y) player.y=e.y-player.h;
+      if(player.y>e.y) player.y=e.y+e.h;
+    }
+
+    // ==== ENEMY FRAME BOUND FIX (ONLY FIX) ====
+if(e.x < 0) e.x = 0;
+if(e.x + e.w > canvas.width) e.x = canvas.width - e.w;
+
+const topLimit = 20;
+const bottomLimit = 160;
+if(e.y < topLimit) e.y = topLimit;
+if(e.y > bottomLimit) e.y = bottomLimit;
+
+    ctx.drawImage(e.img,e.x,e.y,e.w,e.h);
+  });
+
+  // ENEMY BULLETS
+  enemyBullets.forEach(b=>{
+    b.y+=b.vy;
+    ctx.drawImage(bulletImg,b.x,b.y,10,20);
+    if(hit(b,player)){
+      if(!player.shield){
+        player.hp-=12.5;
+        if(player.hp<=0) endGame();
+      }
+      b.y=9999;
+    }
+  });
+  enemyBullets=enemyBullets.filter(b=>b.y<canvas.height+40);
+
+  // BULLET HIT ENEMY
+  for(let i=enemies.length-1;i>=0;i--){
+    for(let j=bullets.length-1;j>=0;j--){
+      if(hit(bullets[j],enemies[i])){
+        enemies[i].hp--;
+        bullets.splice(j,1);
+        if(enemies[i].hp<=0){
+          score+=10;
+          dropSkill(enemies[i].x,enemies[i].y);
+          enemies.splice(i,1);
+        }
+        break;
+      }
+    }
+  }
+
+  if(enemies.length===0) spawnEnemies();
+
+  // SKILLS
+  skills.forEach(s=>{
+    s.y+=2;
+    ctx.drawImage(s.img,s.x,s.y,40,40);
+    if(hit(s,player)){
+      s.sound.play();
+      s.effect();
+      s.y=9999;
+    }
+  });
+  skills=skills.filter(s=>s.y<canvas.height);
+
+  // UI
+  ctx.fillStyle="red";
+  ctx.fillRect(20,20,player.hp*4,15);
+  ctx.fillStyle="white";
+  ctx.font="26px Arial";
+  ctx.fillText("Score: "+score,canvas.width-200,35);
+
+  requestAnimationFrame(loop);
+}
+loop();
+
+// ===== HELPERS =====
+function hit(a,b){
+  return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
+}
+
+function dropSkill(x,y){
+  if(Math.random()>0.4) return;
+  const r=Math.random();
+  if(r<0.33){
+    skills.push({x,y,w:40,h:40,img:healthImg,sound:sHealth,effect:()=>player.hp=50});
+  }else if(r<0.66){
+    skills.push({x,y,w:40,h:40,img:shieldImg,sound:sShield,effect:()=>{
+      player.shield=true;
+      setTimeout(()=>player.shield=false,7000);
+    }});
+  }else{
+    skills.push({x,y,w:40,h:40,img:tripleImg,sound:sTriple,effect:()=>{
+      player.triple=true;
+      setTimeout(()=>player.triple=false,8000);
+    }});
+  }
+}
+
+function endGame(){
+  gameOver=true;
+  sOver.play();
+  document.getElementById("finalScore").innerText="Score: "+score;
+  document.getElementById("gameOver").style.display="flex";
+}
